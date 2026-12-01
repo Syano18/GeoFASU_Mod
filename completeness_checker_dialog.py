@@ -921,6 +921,7 @@ class CompletenessCheckerDialog(QDialog, FORM_CLASS):
             "Validation Output",
             "Validation Ouput",
             "From Tablet",
+            "Processing",
             "Samples",
             "Excel",
             "Filepinas",

@@ -4,6 +4,7 @@
 
 import os
 import re
+import shutil
 from qgis.PyQt import uic
 from qgis.PyQt.QtCore import Qt, QCoreApplication, pyqtSignal
 from qgis.PyQt.QtWidgets import QDialog
@@ -145,11 +146,17 @@ class PostLoaderDialog(QDialog, FORM_CLASS):
         if hasattr(self, "logsTextEdit") and self.logsTextEdit:
             append_log_message(self.logsTextEdit, message, level)
 
-    def _from_tablet_dir(self) -> str:
+    def _base_dir(self) -> str:
         base_dir = self.fileWidget.filePath().strip() if hasattr(self, "fileWidget") else ""
         if not base_dir:
             base_dir = DEFAULT_DIR
-        return os.path.join(base_dir, "From Tablet")
+        return base_dir
+
+    def _from_tablet_dir(self) -> str:
+        return os.path.join(self._base_dir(), "From Tablet")
+
+    def _processing_dir(self) -> str:
+        return os.path.join(self._base_dir(), "Processing")
 
     def populate_folder1(self):
         """Populates dropdown 1 with folders inside <default directory>/From Tablet."""
@@ -243,11 +250,15 @@ class PostLoaderDialog(QDialog, FORM_CLASS):
         return sample_gpkg, ref_gpkg
 
     def load_selected_folder(self):
-        """Loads only Selected SSU_Replicate_PSU and Selected SSU_Ref .gpkg layers."""
+        """Copies Selected SSU_Replicate_PSU and Selected SSU_Ref .gpkg into Processing and loads them."""
         folder_path = self.get_selected_folder_path()
         if not folder_path or not os.path.isdir(folder_path):
             self.log("Please select valid folders across all three dropdowns.", "WARNING")
             return
+
+        sel1 = self.comboxFolder1.currentText().strip()
+        sel2 = self.comboxFolder2.currentText().strip()
+        sel3 = self.comboxFolder3.currentText().strip()
 
         self.logsTextEdit.clear()
         self.progressBar.setValue(10)
@@ -256,23 +267,53 @@ class PostLoaderDialog(QDialog, FORM_CLASS):
 
         try:
             sample_gpkg, ref_gpkg = self._find_target_gpkgs(folder_path)
-            target_paths = []
+            source_paths = []
             if sample_gpkg:
-                target_paths.append(sample_gpkg)
+                source_paths.append(sample_gpkg)
             else:
                 self.log("Selected SSU_<Replicate>_<PSU>.gpkg not found in folder.", "WARNING")
             if ref_gpkg:
-                target_paths.append(ref_gpkg)
+                source_paths.append(ref_gpkg)
             else:
                 self.log("Selected SSU_Ref.gpkg not found in folder.", "WARNING")
 
-            if not target_paths:
+            if not source_paths:
                 self.log(f"No target GeoPackage layers found in:\n  {folder_path}", "ERROR")
                 self.progressBar.setValue(0)
                 return
 
+            # Ensure Processing folder exists inside the Reference Directory
+            processing_root = self._processing_dir()
+            if not os.path.isdir(processing_root):
+                os.makedirs(processing_root, exist_ok=True)
+                self.log(f"Created Processing folder:\n  {processing_root}", "INFO")
+
+            dest_folder = os.path.join(processing_root, sel1, sel2, sel3)
+            os.makedirs(dest_folder, exist_ok=True)
+
+            # Clear project first so any open locks on previously loaded Processing files are released
             project = QgsProject.instance()
             project.clear()
+            QCoreApplication.processEvents()
+
+            # Copy only the target GeoPackages into Processing so From Tablet files remain untouched
+            target_paths = []
+            for src_path in source_paths:
+                fname = os.path.basename(src_path)
+                dest_path = os.path.join(dest_folder, fname)
+                for sidecar_ext in ("-wal", "-shm"):
+                    sidecar = dest_path + sidecar_ext
+                    if os.path.exists(sidecar):
+                        try:
+                            os.remove(sidecar)
+                        except OSError:
+                            pass
+                shutil.copy2(src_path, dest_path)
+                target_paths.append(dest_path)
+                self.log(f"Copied to Processing: {fname}", "INFO")
+
+            self.progressBar.setValue(25)
+            QCoreApplication.processEvents()
 
             loaded_layers = []
             total = len(target_paths)
@@ -298,7 +339,7 @@ class PostLoaderDialog(QDialog, FORM_CLASS):
                         self.log(f"Loaded layer: {display_name}", "INFO")
                     else:
                         self.log(f"Invalid layer: {display_name}", "WARNING")
-                self.progressBar.setValue(int(20 + ((idx + 1) / total) * 80))
+                self.progressBar.setValue(int(25 + ((idx + 1) / total) * 75))
                 QCoreApplication.processEvents()
 
             if loaded_layers:
@@ -309,12 +350,12 @@ class PostLoaderDialog(QDialog, FORM_CLASS):
                     canvas.setExtent(loaded_layers[0].extent())
                     canvas.refresh()
                 self.log(
-                    f"Loaded {len(loaded_layers)} layer(s) from '{os.path.basename(folder_path)}'.",
+                    f"Loaded {len(loaded_layers)} layer(s) from Processing folder:\n  {dest_folder}",
                     "SUCCESS",
                 )
                 self.project_loaded.emit()
             else:
-                self.log("No valid layers could be loaded from the selected folder.", "WARNING")
+                self.log("No valid layers could be loaded from the Processing folder.", "WARNING")
                 self.progressBar.setValue(0)
         except Exception as e:
             self.log(f"Error loading tablet folder: {e}", "ERROR")
