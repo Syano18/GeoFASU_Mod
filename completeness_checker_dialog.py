@@ -1564,17 +1564,19 @@ class CompletenessCheckerDialog(QDialog, FORM_CLASS):
                 and "selected" in source_file.lower()
                 and source_file.lower() not in ("selected.gpkg", "selected ssu_ref.gpkg")
             ):
-                out_file_name = source_file
+                base_name = source_file[:-5]
             else:
                 layer_name = sample_layer.name()
                 base_name = layer_name[:-5] if layer_name.lower().endswith(".gpkg") else layer_name
-                # If there's a single PSU and its name isn't already in base_name, append it
-                if len(psus_in_layer) == 1:
-                    single_psu = next(iter(psus_in_layer))
-                    clean_psu = re.sub(r'[\\/*?:"<>|]', "", single_psu).strip()
-                    if clean_psu.lower() not in base_name.lower():
-                        base_name = f"{base_name}_{clean_psu}"
-                out_file_name = f"{base_name}.gpkg"
+
+            # If there's a single PSU and its name isn't already in base_name, append it
+            # so different PSUs in the same replicate do not overwrite each other in Validation Output
+            if len(psus_in_layer) == 1:
+                single_psu = next(iter(psus_in_layer))
+                clean_psu = re.sub(r'[\\/*?:"<>|]', "", single_psu).strip()
+                if clean_psu.lower() not in base_name.lower():
+                    base_name = f"{base_name}_{clean_psu}"
+            out_file_name = f"{base_name}.gpkg"
 
             out_gpkg_path = os.path.join(target_folder, out_file_name)
 

@@ -725,6 +725,28 @@ class LoaderDialog(QDialog, FORM_CLASS):
                                 pass
                             break
 
+                # Copy and repoint Selected SSU layer so its .gpkg filename includes the PSU Name
+                samples_group = root.findGroup("Samples")
+                if samples_group:
+                    for child in samples_group.children():
+                        if isinstance(child, QgsLayerTreeLayer) and child.layer():
+                            s_lyr = child.layer()
+                            if "_Selected SSU" in s_lyr.name() and "additional" not in s_lyr.name().lower():
+                                orig_src = s_lyr.source()
+                                src_parts = orig_src.split("|", 1)
+                                src_file = src_parts[0]
+                                src_suffix = f"|{src_parts[1]}" if len(src_parts) > 1 else ""
+                                if os.path.isfile(src_file) and src_file.lower().endswith(".gpkg"):
+                                    dest_sample_gpkg = str(target_dir / f"{inner_folder_name}.gpkg")
+                                    shutil.copyfile(src_file, dest_sample_gpkg)
+                                    s_lyr.setDataSource(
+                                        dest_sample_gpkg + src_suffix,
+                                        inner_folder_name,
+                                        s_lyr.providerType(),
+                                    )
+                                    s_lyr.setName(inner_folder_name)
+                                break
+
                 base_group = root.findGroup("Base Layer")
                 if base_group:
                     for child in base_group.children():
